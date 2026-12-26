@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Escáner de servidor Minecraft</title>
+<meta name="claude:search" content="Escáner para revisar plugins .jar, permisos de OP y LuckPerms, archivos sospechosos y registros de un servidor de Minecraft. Los archivos se analizan en el navegador.">
+<style>
+:root{box-sizing:border-box;color-scheme:dark;--c:#39e079;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:inherit}html{scroll-padding-top:env(safe-area-inset-top,0px);background:#000}
+body{margin:0;background:#000;color:#eee;font:16px/1.5 system-ui,sans-serif}
+main{max-width:40rem;margin:auto;padding:1rem;text-align:center}h1{margin:.5rem 0;font-size:1.6rem}
+label{display:block;border:2px dashed #555;border-radius:6px;padding:1.2rem;cursor:pointer}label:focus-within{border-color:var(--c)}
+input{position:absolute;opacity:0;width:1px;height:1px}
+#ring{width:11rem;height:11rem;border-radius:50%;margin:1.5rem auto;display:grid;place-items:center;background:conic-gradient(var(--c) calc(var(--p,0)*1%),#222 0)}
+#ring div{width:9rem;height:9rem;border-radius:50%;background:#000;display:grid;place-content:center}#ring b{font-size:2rem}
+details{text-align:left;border:1px solid #333;border-radius:6px;margin:.6rem 0;padding:.7rem}summary{cursor:pointer;font-weight:600}
+.i{border-left:4px solid #f5b942;padding:.2rem .6rem;margin:.5rem 0;overflow-wrap:anywhere;font-size:.9rem}.i.r{border-color:#ff5252}
+</style></head><body><main>
+<h1>Escáner de servidor</h1>
+<p>Sube el .jar de un plugin o el .zip de tu servidor. Se analiza en tu dispositivo.</p>
+<label>Elegir .zip o .jar<input type="file" id="f" multiple accept=".zip,.jar"></label>
+<div id="ring"><div><b id="pc">0%</b><span id="cn">Sin archivos</span></div></div>
+<p id="res" aria-live="polite"></p><div id="out"></div></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const cats=['Troyanos y virus','Puertas traseras y OP forzado','Permisos automáticos (riesgo de raid)','Robo de datos y conexiones','Archivos sospechosos','OP y LuckPerms actuales','Señales de raid en registros','No se pudo revisar'];
+let found,seen,done,total,rojos;
+function add(c,t,r){if(seen.has(c+t))return;seen.add(c+t);if(r)rojos++;found[c].push([t,r])}
+const reglas=[
+[0,1,/s0lar\.net|net\/s0lar|p\/AsyncTimings/,'firma del malware “Solar”'],
+[0,1,/java\/lang\/ProcessBuilder|java\/lang\/Runtime[\s\S]*\bexec\b/,'puede ejecutar programas del sistema'],
+[0,0,/java\/net\/URLClassLoader|\bdefineClass\b/,'carga código oculto o externo'],
+[0,0,/\bloadPlugin\b/,'carga otros plugins'],
+[1,0,/\bsetOp\b/,'puede dar OP'],
+[1,0,/\bdispatchCommand\b[\s\S]*|[\s\S]*\bdispatchCommand\b/,'ejecuta comandos desde el código'],
+[2,1,/(lp|luckperms) (user|group) .{0,60}(permission set|parent (add|set))/,'trae un comando de LuckPerms que da permisos o rangos'],
+[2,0,/net\/luckperms\/api/,'usa la API de LuckPerms (puede cambiar permisos)'],
+[2,0,/\baddAttachment\b/,'asigna permisos por su cuenta'],
+[3,0,/discord(app)?\.com\/api\/webhooks/,'envía datos a un webhook de Discord'],
+[3,1,/https?:\/\/(\d{1,3}\.){3}\d{1,3}/,'se conecta a una IP fija'],
+[0,1,/stratum\+tcp|xmrig/i,'posible minero de criptomonedas'],
+[0,0,/java\/util\/(jar\/Jar|zip\/Zip)OutputStream/,'puede crear o modificar archivos .jar o .zip'],
+[1,0,/\bsetWhitelisted\b|\bsetWhitelist\b/,'puede cambiar la whitelist'],
+[1,0,/AsyncPlayerChatEvent[\s\S]*\bsetOp\b|\bsetOp\b[\s\S]*AsyncPlayerChatEvent/,'lee el chat y puede dar OP (posible comando secreto)'],
+[3,0,/pastebin\.com\/raw|raw\.githubusercontent\.com|cdn\.discordapp\.com\/attachments/,'contiene un enlace de descarga externo']];
+let huellas=[];
+async function huella(data,n){const h=await crypto.subtle.digest('SHA-256',await new Response(data).arrayBuffer());huellas.push([n,[...new Uint8Array(h)].map(b=>b.toString(16).padStart(2,'0')).join('')])}
+const peligro=/^(\*|luckperms\.(\*|user\..*|group\..*)|minecraft\.(\*|command\.(\*|op|deop|stop))|bukkit\.(\*|command\.(\*|op.*))|worldedit\.\*|essentials\.(\*|sudo|gamemode\.\*))$/;
+function yml(t,n){let dentro=false,perm='';for(const l of t.split(/\r?\n/)){
+ if(/^\S/.test(l))dentro=l.startsWith('permissions:');
+ else if(dentro){const k=l.match(/^ {2}['"]?([^'":\s]+)['"]?:/);if(k)perm=k[1];
+  else if(/^\s+default:\s*['"]?true/i.test(l))add(2,n+': da “'+perm+'” a todos los jugadores',peligro.test(perm)||/admin|\*/.test(perm))}}}
+function nombre(n){
+ if(/[\u200b-\u200f\u202e\ufeff]/.test(n))add(4,n+': nombre con caracteres invisibles',1);
+ else if(/\.(exe|bat|cmd|sh|ps1|vbs|scr)$/i.test(n))add(4,n+': programa o script',1);
+ else if(/\.(png|jpg|txt|yml|json)\.jar$/i.test(n))add(4,n+': doble extensión',1)}
+function pinta(){const p=total?Math.round(done/total*100):0;$('ring').style.setProperty('--p',p);$('pc').textContent=p+'%';$('cn').textContent=done+' de '+total}
+async function zip(data,n){
+ const z=await JSZip.loadAsync(data),es=Object.values(z.files).filter(e=>!e.dir);total+=es.length;
+ const plugin=/\.jar$/i.test(n);
+ if(plugin)try{await huella(data,n)}catch(x){add(7,n+': no se pudo calcular la huella')}
+ for(const e of es){const en=e.name,et=plugin?n:en;
+  try{
+   if(!plugin)nombre(en);
+   if(/\.jar$/i.test(en))await zip(await e.async('uint8array'),en);
+   else if(plugin&&en.endsWith('.class')){const t=await e.async('binarystring');for(const[c,r,re,m]of reglas)if(re.test(t))add(c,n+': '+m,r)}
+   else if(plugin&&/(^|\/)(paper-)?plugin\.yml$/.test(en))yml(await e.async('string'),n);
+   else if(/(^|\/)ops\.json$/.test(en))JSON.parse(await e.async('string')).forEach(o=>add(5,'OP: '+o.name+'. Confirma que lo conoces.',1));
+   else if(/LuckPerms\/.*\.json(\.gz)?$/i.test(en))await lp(e);
+   else if(/(^|\/)logs\/.*\.log(\.gz)?$/.test(en))(await texto(e)).split('\n').filter(l=>/issued server command: \/(op|deop|lp|luckperms|sudo|stop|\/set)\b|a server operator/i.test(l)).slice(-40).forEach(l=>add(6,l.trim()));
+  }catch(x){add(7,et+' → '+en+': no se pudo leer')}
+  done++;if(done%20===0){pinta();await new Promise(r=>setTimeout(r))}}}
+async function texto(e){if(!e.name.endsWith('.gz'))return e.async('string');
+ return new Response((await e.async('blob')).stream().pipeThrough(new DecompressionStream('gzip'))).text()}
+async function lp(e){const j=JSON.parse(await texto(e));
+ for(const set of[j.groups||{},j.users||{}])for(const[k,v]of Object.entries(set)){
+  const m=(v.nodes||[]).filter(x=>x.value!==false&&peligro.test(x.key)).map(x=>x.key);
+  if(m.length)add(5,(v.username||k)+': '+m.join(', '),1)}}
+$('f').onchange=async ev=>{const fs=[...ev.target.files];if(!fs.length)return;ev.target.disabled=true;
+ huellas=[];found=cats.map(()=>[]);seen=new Set();done=total=rojos=0;$('out').textContent='';$('res').textContent='Analizando…';$('ring').style.setProperty('--c','#39e079');pinta();
+ for(const f of fs){nombre(f.name);try{await zip(f,f.name)}catch(x){add(7,f.name+': no es un .zip o .jar válido')}}
+ pinta();const n=found.flat().length;
+ $('ring').style.setProperty('--c',rojos?'#ff5252':n?'#f5b942':'#39e079');
+ $('res').textContent=n?n+' avisos, '+rojos+' graves':'Sin indicadores conocidos (no garantiza que sea seguro)';
+ cats.forEach((c,i)=>{const d=document.createElement('details'),s=document.createElement('summary');s.textContent=c+' ('+found[i].length+')';d.append(s);d.open=found[i].some(x=>x[1]);
+  for(const[t,r]of found[i]){const x=document.createElement('div');x.className='i'+(r?' r':'');x.textContent=t;d.append(x)}$('out').append(d)});
+ const v=document.createElement('details'),t=document.createElement('summary');t.textContent='Comprobar en VirusTotal ('+huellas.length+')';v.append(t);
+ for(const[nom,h]of huellas){const a=document.createElement('a');a.href='https://www.virustotal.com/gui/file/'+h;a.target='_blank';a.rel='noopener';a.textContent=nom;a.style.cssText='display:block;color:#39e079;margin:.5rem 0;overflow-wrap:anywhere';v.append(a)}$('out').append(v);
+ ev.target.disabled=false;ev.target.value=''};
+</script></body></html>
